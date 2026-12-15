@@ -1,4 +1,4 @@
-import type { ProblemProgress } from '@/types/trace';
+import type { LanguageId, ProblemProgress, RuntimeAvailability } from '@/types/trace';
 
 export interface PersistedState {
   activeProblemId: string;
@@ -98,4 +98,76 @@ export async function windowClose(): Promise<void> {
   if (!isTauriRuntime()) return;
   const { getCurrentWindow } = await import('@tauri-apps/api/window');
   await getCurrentWindow().close();
+}
+
+export async function detectAvailableRuntimes(): Promise<RuntimeAvailability[]> {
+  if (!isTauriRuntime()) return [];
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return await invoke<RuntimeAvailability[]>('detect_available_runtimes');
+  } catch {
+    return [];
+  }
+}
+
+export interface NativeRunCallbacks {
+  onStdoutLine: (line: string, isStderr: boolean) => void;
+  onDone: (durationMs: number, error?: string) => void;
+}
+
+export async function startNativeRun(
+  runId: number,
+  language: LanguageId,
+  code: string,
+  callbacks: NativeRunCallbacks
+): Promise<() => void> {
+  if (!isTauriRuntime()) {
+    throw new Error('Native language execution requires the Tauri desktop app (Python & JS/TS work in browser).');
+  }
+
+  const { invoke } = await import('@tauri-apps/api/core');
+  const { listen } = await import('@tauri-apps/api/event');
+
+  const unlistenStdout = await listen<{ run_id: number; line: string; is_stderr: boolean }>(
+    'native-run-stdout',
+    (event) => {
+      if (event.payload.run_id === runId) {
+        callbacks.onStdoutLine(event.payload.line, event.payload.is_stderr);
+      }
+    }
+  );
+
+  const unlistenDone = await listen<{ run_id: number; duration_ms: number; error?: string | null }>(
+    'native-run-done',
+    (event) => {
+      if (event.payload.run_id === runId) {
+        unlistenStdout();
+        unlistenDone();
+        callbacks.onDone(event.payload.duration_ms, event.payload.error ?? undefined);
+      }
+    }
+  );
+
+  try {
+    await invoke('run_native_code', { runId, language, code });
+  } catch (err) {
+    unlistenStdout();
+    unlistenDone();
+    throw err;
+  }
+
+  return () => {
+    unlistenStdout();
+    unlistenDone();
+  };
+}
+
+export async function stopNativeRun(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('stop_native_run');
+  } catch {
+    // Ignore stop errors
+  }
 }

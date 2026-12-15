@@ -12,9 +12,21 @@ export const LossCurve: React.FC<LossCurveProps> = ({ frames, currentIndex }) =>
       return { metricName: 'loss', values: [] as number[], minVal: 0, maxVal: 1 };
     }
     const firstMetrics = frames[0]?.metrics ?? {};
-    const key = Object.keys(firstMetrics)[0] ?? 'loss';
+    let key = Object.keys(firstMetrics)[0];
+    let useMetrics = Boolean(key);
+    if (!key) {
+      const firstVars = frames[0]?.vars ?? {};
+      key =
+        Object.keys(firstVars).find(
+          (k) => k !== 'step' && k !== 'line' && typeof firstVars[k] === 'number'
+        ) ?? '';
+      useMetrics = false;
+    }
+    if (!key) {
+      return { metricName: 'metric', values: [] as number[], minVal: 0, maxVal: 1 };
+    }
     const vals = frames.map((f) => {
-      const v = f.metrics?.[key];
+      const v = useMetrics ? f.metrics?.[key] : f.vars?.[key];
       return typeof v === 'number' ? v : 0;
     });
     const min = Math.min(...vals);

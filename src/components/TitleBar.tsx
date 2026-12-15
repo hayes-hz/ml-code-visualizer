@@ -1,31 +1,45 @@
 import React from 'react';
-import { Command, Minus, Play, Square, X } from 'lucide-react';
-import type { RuntimeStatus } from '@/lib/pyodideClient';
+import { Command, Minus, OctagonX, Play, Square, X } from 'lucide-react';
+import { LANGUAGE_MAP } from '@/lib/languages';
+import type { LanguageId, RuntimeStatus } from '@/types/trace';
 import { windowClose, windowMinimize, windowToggleMaximize } from '@/lib/tauriBridge';
 
 interface TitleBarProps {
   problemTitle: string;
+  language: LanguageId;
   runtimeStatus: RuntimeStatus;
   onRun: () => void;
+  onStop: () => void;
   onOpenPalette: () => void;
 }
 
-const STATUS_LABELS: Record<RuntimeStatus, { label: string; dot: string }> = {
-  idle: { label: 'Initializing', dot: 'bg-white/30' },
-  'loading-runtime': { label: 'Loading Pyodide…', dot: 'bg-amber-400 animate-pulse' },
-  'loading-numpy': { label: 'Loading NumPy…', dot: 'bg-amber-400 animate-pulse' },
-  ready: { label: 'Pyodide Offline Ready', dot: 'bg-[#5EEAD4]' },
-  running: { label: 'Executing…', dot: 'bg-[#5EEAD4] animate-ping' },
-  error: { label: 'Runtime Error', dot: 'bg-rose-400' },
-};
+function getStatusInfo(language: LanguageId, status: RuntimeStatus): { label: string; dot: string } {
+  const cfg = LANGUAGE_MAP[language];
+  switch (status) {
+    case 'idle':
+      return { label: 'Initializing', dot: 'bg-white/30' };
+    case 'loading-runtime':
+      return { label: 'Loading Pyodide…', dot: 'bg-amber-400 animate-pulse' };
+    case 'loading-numpy':
+      return { label: 'Loading NumPy…', dot: 'bg-amber-400 animate-pulse' };
+    case 'ready':
+      return { label: `${cfg.shortLabel} · ${cfg.badge} Ready`, dot: 'bg-[#5EEAD4]' };
+    case 'running':
+      return { label: `Running ${cfg.shortLabel}…`, dot: 'bg-[#5EEAD4] animate-ping' };
+    case 'error':
+      return { label: 'Runtime Error', dot: 'bg-rose-400' };
+  }
+}
 
 export const TitleBar: React.FC<TitleBarProps> = ({
   problemTitle,
+  language,
   runtimeStatus,
   onRun,
+  onStop,
   onOpenPalette,
 }) => {
-  const statusInfo = STATUS_LABELS[runtimeStatus];
+  const statusInfo = getStatusInfo(language, runtimeStatus);
 
   return (
     <header
@@ -63,14 +77,23 @@ export const TitleBar: React.FC<TitleBarProps> = ({
           <span className="text-[11px] font-mono text-white/55">{statusInfo.label}</span>
         </div>
 
-        <button
-          onClick={onRun}
-          disabled={runtimeStatus === 'running'}
-          className="flex items-center gap-1.5 px-3 py-1 rounded-md bg-[#5EEAD4]/15 hover:bg-[#5EEAD4]/25 border border-[#5EEAD4]/40 text-[#5EEAD4] text-xs font-medium transition-all duration-120 disabled:opacity-50"
-        >
-          <Play className="w-3 h-3 fill-current" />
-          <span>Run</span>
-        </button>
+        {runtimeStatus === 'running' ? (
+          <button
+            onClick={onStop}
+            className="flex items-center gap-1.5 px-3 py-1 rounded-md bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-rose-300 text-xs font-medium transition-all duration-120"
+          >
+            <OctagonX className="w-3 h-3" />
+            <span>Stop</span>
+          </button>
+        ) : (
+          <button
+            onClick={onRun}
+            className="flex items-center gap-1.5 px-3 py-1 rounded-md bg-[#5EEAD4]/15 hover:bg-[#5EEAD4]/25 border border-[#5EEAD4]/40 text-[#5EEAD4] text-xs font-medium transition-all duration-120"
+          >
+            <Play className="w-3 h-3 fill-current" />
+            <span>Run</span>
+          </button>
+        )}
 
         <div className="flex items-center ml-1 pl-2 border-l border-white/[0.08] gap-0.5">
           <button

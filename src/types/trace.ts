@@ -39,7 +39,38 @@ export interface CompressedTrace {
   deltas: Record<number, FrameDelta>;
 }
 
-export type ProblemType = 'gradient-descent' | 'linear-regression' | 'kmeans' | string;
+export type LanguageId =
+  | 'python'
+  | 'javascript'
+  | 'typescript'
+  | 'cpp'
+  | 'c'
+  | 'rust'
+  | 'go'
+  | 'java'
+  | 'ruby'
+  | 'php'
+  | 'shell';
+
+export type RuntimeKind = 'worker-pyodide' | 'worker-js' | 'native';
+
+export type RuntimeStatus =
+  | 'idle'
+  | 'loading-runtime'
+  | 'loading-numpy'
+  | 'ready'
+  | 'running'
+  | 'error';
+
+export interface RuntimeAvailability {
+  id: LanguageId;
+  available: boolean;
+  kind: RuntimeKind;
+  command?: string;
+  version?: string;
+}
+
+export type ProblemType = 'gradient-descent' | 'linear-regression' | 'kmeans' | 'universal' | string;
 
 export interface ProblemDefinition {
   id: string;
@@ -49,6 +80,8 @@ export interface ProblemDefinition {
   type: ProblemType;
   description: string;
   starterCode: string;
+  defaultLanguage?: LanguageId;
+  starterCodes?: Partial<Record<LanguageId, string>>;
   passCondition: {
     metric: string;
     op: '<' | '<=' | '>' | '>=';
@@ -60,6 +93,8 @@ export interface ProblemDefinition {
 
 export interface ProblemProgress {
   code: string;
+  language?: LanguageId;
+  codeByLanguage?: Partial<Record<LanguageId, string>>;
   passed: boolean;
   lastRunAt?: number;
   bestMetric?: number;

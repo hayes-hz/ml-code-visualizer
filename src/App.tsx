@@ -7,7 +7,8 @@ import { TimelineBar } from '@/components/TimelineBar';
 import { TitleBar } from '@/components/TitleBar';
 import { VisualizerPane } from '@/components/VisualizerPane';
 import { PROBLEMS } from '@/data/problems';
-import { pyodideClient, type RuntimeStatus } from '@/lib/pyodideClient';
+import { LANGUAGE_MAP } from '@/lib/languages';
+import { runtimeManager } from '@/lib/runtimeManager';
 import {
   exportTraceJson,
   loadPersistedState,
@@ -16,7 +17,14 @@ import {
 } from '@/lib/tauriBridge';
 import { compressTrace, expandTrace, getFrameAt } from '@/lib/traceCompression';
 import { registerBuiltInRenderers } from '@/renderers';
-import type { CompressedTrace, ProblemProgress, TraceFrame } from '@/types/trace';
+import type {
+  CompressedTrace,
+  LanguageId,
+  ProblemProgress,
+  RuntimeAvailability,
+  RuntimeStatus,
+  TraceFrame,
+} from '@/types/trace';
 
 registerBuiltInRenderers();
 
@@ -51,9 +59,13 @@ export function App() {
   const [progress, setProgress] = useState<Record<string, ProblemProgress>>({});
   const [hydrated, setHydrated] = useState(false);
 
-  const [runtimeStatus, setRuntimeStatus] = useState<RuntimeStatus>(pyodideClient.getStatus());
+  const [runtimeStatus, setRuntimeStatus] = useState<RuntimeStatus>(runtimeManager.getStatus());
+  const [availabilities, setAvailabilities] = useState<Record<LanguageId, RuntimeAvailability>>(
+    () => runtimeManager.getAvailabilities()
+  );
   const [compressedTrace, setCompressedTrace] = useState<CompressedTrace | null>(null);
   const [expandedFrames, setExpandedFrames] = useState<TraceFrame[]>([]);
+  const [liveFrames, setLiveFrames] = useState<TraceFrame[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
@@ -95,9 +107,11 @@ export function App() {
     document.documentElement.setAttribute('data-theme', theme);
   }, [theme]);
 
-  // Subscribe to Pyodide status
+  // Subscribe to active runtime status & detect local native runtimes
   useEffect(() => {
-    return pyodideClient.onStatusChange(setRuntimeStatus);
+    const unsub = runtimeManager.onStatusChange(setRuntimeStatus);
+    void runtimeManager.refreshRuntimes().then(setAvailabilities);
+    return unsub;
   }, []);
 
   const activeProblem = useMemo(
@@ -105,31 +119,93 @@ export function App() {
     [activeProblemId]
   );
 
-  const currentCode = progress[activeProblem.id]?.code ?? activeProblem.starterCode;
+  const activeLanguage: LanguageId =
+    progress[activeProblem.id]?.language ?? activeProblem.defaultLanguage ?? 'python';
+
+  useEffect(() => {
+    runtimeManager.setActiveLanguage(activeLanguage);
+  }, [activeLanguage]);
+
+  const getStarterForLanguage = useCallback(
+    (lang: LanguageId) => {
+      if (activeProblem.starterCodes?.[lang]) {
+        return activeProblem.starterCodes[lang]!;
+      }
+      if (lang === 'python') return activeProblem.starterCode;
+      return `// ${LANGUAGE_MAP[lang].label}\n// ${LANGUAGE_MAP[lang].emitHint}\n`;
+    },
+    [activeProblem]
+  );
+
+  const currentCode =
+    progress[activeProblem.id]?.codeByLanguage?.[activeLanguage] ??
+    (activeLanguage === 'python' ? progress[activeProblem.id]?.code : undefined) ??
+    getStarterForLanguage(activeLanguage);
+
+  const isRunning = runtimeStatus === 'running';
+  const displayedFrames = isRunning && liveFrames.length > 0 ? liveFrames : expandedFrames;
 
   const currentFrame = useMemo(() => {
+    if (isRunning && liveFrames.length > 0) {
+      return liveFrames[liveFrames.length - 1] ?? null;
+    }
     if (!compressedTrace) return null;
     return getFrameAt(compressedTrace, currentIndex);
-  }, [compressedTrace, currentIndex]);
+  }, [isRunning, liveFrames, compressedTrace, currentIndex]);
 
   const handleCodeChange = useCallback(
     (nextCode: string) => {
-      setProgress((prev) => ({
-        ...prev,
-        [activeProblem.id]: {
-          ...prev[activeProblem.id],
-          code: nextCode,
-          passed: prev[activeProblem.id]?.passed ?? false,
-        },
-      }));
+      setProgress((prev) => {
+        const existing = prev[activeProblem.id];
+        return {
+          ...prev,
+          [activeProblem.id]: {
+            ...existing,
+            code: activeLanguage === 'python' ? nextCode : existing?.code ?? activeProblem.starterCode,
+            language: activeLanguage,
+            codeByLanguage: {
+              ...existing?.codeByLanguage,
+              [activeLanguage]: nextCode,
+            },
+            passed: existing?.passed ?? false,
+          },
+        };
+      });
     },
-    [activeProblem.id]
+    [activeProblem.id, activeProblem.starterCode, activeLanguage]
+  );
+
+  const handleLanguageChange = useCallback(
+    (nextLang: LanguageId) => {
+      setIsPlaying(false);
+      setCompressedTrace(null);
+      setExpandedFrames([]);
+      setLiveFrames([]);
+      setCurrentIndex(0);
+      setStdout('');
+      setDownsampledInfo({ downsampled: false, rawCount: 0 });
+      setProgress((prev) => {
+        const existing = prev[activeProblem.id];
+        return {
+          ...prev,
+          [activeProblem.id]: {
+            ...existing,
+            code: existing?.code ?? activeProblem.starterCode,
+            language: nextLang,
+            codeByLanguage: existing?.codeByLanguage ?? {},
+            passed: existing?.passed ?? false,
+          },
+        };
+      });
+    },
+    [activeProblem.id, activeProblem.starterCode]
   );
 
   const handleSelectProblem = useCallback((id: string) => {
     setActiveProblemId(id);
     setCompressedTrace(null);
     setExpandedFrames([]);
+    setLiveFrames([]);
     setCurrentIndex(0);
     setIsPlaying(false);
     setStdout('');
@@ -138,10 +214,33 @@ export function App() {
 
   const handleRun = useCallback(async () => {
     setIsPlaying(false);
+    setCompressedTrace(null);
+    setExpandedFrames([]);
+    setLiveFrames([]);
+    setCurrentIndex(0);
+    setStdout('');
+    setDownsampledInfo({ downsampled: false, rawCount: 0 });
+
     try {
-      const result = await pyodideClient.run(currentCode);
+      const result = await runtimeManager.run(activeLanguage, currentCode, {
+        onFrame: (frame) => {
+          setLiveFrames((prev) => {
+            const next = prev.length >= 1000 ? prev : [...prev, frame];
+            setCurrentIndex(Math.max(0, next.length - 1));
+            return next;
+          });
+        },
+        onStdout: (line) => {
+          setStdout((prev) => (prev ? `${prev}\n${line}` : line));
+        },
+      });
+
+      setLiveFrames([]);
       if (result.error) {
-        showToast(result.error.split('\n').slice(-1)[0] || 'Python execution error', 'error');
+        showToast(
+          result.error.split('\n').slice(-1)[0] || `${LANGUAGE_MAP[activeLanguage].shortLabel} execution error`,
+          'error'
+        );
         setStdout(result.stdout);
         return;
       }
@@ -154,27 +253,49 @@ export function App() {
       setDownsampledInfo({ downsampled: result.downsampled, rawCount: result.rawCount });
 
       const lastFrame = result.frames[result.frames.length - 1];
-      const passed = checkPassCondition(lastFrame, activeProblem.passCondition);
+      const passed =
+        activeProblem.type === 'universal'
+          ? result.frames.length > 0
+          : checkPassCondition(lastFrame, activeProblem.passCondition);
 
-      setProgress((prev) => ({
-        ...prev,
-        [activeProblem.id]: {
-          code: currentCode,
-          passed: passed || (prev[activeProblem.id]?.passed ?? false),
-          lastRunAt: Date.now(),
-        },
-      }));
+      setProgress((prev) => {
+        const existing = prev[activeProblem.id];
+        return {
+          ...prev,
+          [activeProblem.id]: {
+            code: activeLanguage === 'python' ? currentCode : existing?.code ?? activeProblem.starterCode,
+            language: activeLanguage,
+            codeByLanguage: {
+              ...existing?.codeByLanguage,
+              [activeLanguage]: currentCode,
+            },
+            passed: passed || (existing?.passed ?? false),
+            lastRunAt: Date.now(),
+          },
+        };
+      });
 
       if (result.frames.length > 0) {
         setIsPlaying(true);
         showToast(
-          `Captured ${result.frames.length} frames in ${result.durationMs}ms${passed ? ' · Passed!' : ''}`
+          `[${LANGUAGE_MAP[activeLanguage].shortLabel}] Captured ${result.frames.length} frames in ${result.durationMs}ms${
+            passed && activeProblem.type !== 'universal' ? ' · Passed!' : ''
+          }`
         );
+      } else {
+        showToast(`[${LANGUAGE_MAP[activeLanguage].shortLabel}] Finished in ${result.durationMs}ms (no trace frames)`);
       }
     } catch (err) {
+      setLiveFrames([]);
       showToast(err instanceof Error ? err.message : String(err), 'error');
     }
-  }, [currentCode, activeProblem, showToast]);
+  }, [activeLanguage, currentCode, activeProblem, showToast]);
+
+  const handleStop = useCallback(() => {
+    void runtimeManager.stop(activeLanguage);
+    setLiveFrames([]);
+    showToast('Execution stopped');
+  }, [activeLanguage, showToast]);
 
   const handleExportTrace = useCallback(async () => {
     if (expandedFrames.length === 0) {
@@ -272,8 +393,10 @@ export function App() {
     <div className="h-screen w-screen flex flex-col overflow-hidden bg-[var(--bg-base)] text-white">
       <TitleBar
         problemTitle={activeProblem.title}
+        language={activeLanguage}
         runtimeStatus={runtimeStatus}
         onRun={() => void handleRun()}
+        onStop={handleStop}
         onOpenPalette={() => setPaletteOpen(true)}
       />
 
@@ -287,16 +410,21 @@ export function App() {
 
         <CodeEditorPane
           code={currentCode}
+          language={activeLanguage}
+          availabilities={availabilities}
           activeLine={currentFrame?.line ?? null}
           onChange={handleCodeChange}
-          onReset={() => handleCodeChange(activeProblem.starterCode)}
+          onChangeLanguage={handleLanguageChange}
+          onReset={() => handleCodeChange(getStarterForLanguage(activeLanguage))}
           onRun={() => void handleRun()}
         />
 
         <VisualizerPane
           problem={activeProblem}
+          language={activeLanguage}
+          isRunning={isRunning}
           frame={currentFrame}
-          allFrames={expandedFrames}
+          allFrames={displayedFrames}
           currentIndex={currentIndex}
           stdout={stdout}
           downsampled={downsampledInfo.downsampled}
