@@ -1,6 +1,6 @@
 [package]
 name = "ml-code-visualizer"
-version = "0.1.0"
+version = "0.2.0"
 description = "Offline-first ML Code Visualizer desktop app"
 authors = ["ML Code Visualizer"]
 edition = "2021"

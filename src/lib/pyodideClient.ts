@@ -1,7 +1,12 @@
 import { downsampleFrames, MAX_TRACE_FRAMES } from '@/lib/traceCompression';
-import type { TraceFrame, WorkerRunResult } from '@/types/trace';
+import type { RuntimeStatus, TraceFrame, WorkerRunResult } from '@/types/trace';
 
-export type RuntimeStatus = 'idle' | 'loading-runtime' | 'loading-numpy' | 'ready' | 'running' | 'error';
+export type { RuntimeStatus };
+
+export interface RunCallbacks {
+  onFrame?: (frame: TraceFrame) => void;
+  onStdout?: (line: string) => void;
+}
 
 const EXECUTION_TIMEOUT_MS = 3000;
 
@@ -47,7 +52,7 @@ export class PyodideClient {
     this.worker.postMessage({ type: 'preload' });
   }
 
-  public run(code: string): Promise<WorkerRunResult> {
+  public run(code: string, callbacks?: RunCallbacks): Promise<WorkerRunResult> {
     return new Promise((resolve, reject) => {
       if (!this.worker) {
         this.spawnWorker();
@@ -73,6 +78,14 @@ export class PyodideClient {
         const data = e.data;
         if (data?.type === 'status') {
           this.setStatus(data.status);
+          return;
+        }
+        if (data?.type === 'frame' && data.runId === runId && data.frame) {
+          callbacks?.onFrame?.(data.frame as TraceFrame);
+          return;
+        }
+        if (data?.type === 'stdout' && data.runId === runId && typeof data.line === 'string') {
+          callbacks?.onStdout?.(data.line);
           return;
         }
         if (data?.type === 'result' && data.runId === runId) {

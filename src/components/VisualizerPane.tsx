@@ -1,11 +1,14 @@
 import React from 'react';
 import { motion } from 'framer-motion';
 import { Activity, Layers } from 'lucide-react';
+import { LANGUAGE_MAP } from '@/lib/languages';
 import { getRenderer, LossCurve } from '@/renderers';
-import type { ProblemDefinition, SampledArray, TraceFrame, TraceValue } from '@/types/trace';
+import type { LanguageId, ProblemDefinition, SampledArray, TraceFrame, TraceValue } from '@/types/trace';
 
 interface VisualizerPaneProps {
   problem: ProblemDefinition;
+  language: LanguageId;
+  isRunning: boolean;
   frame: TraceFrame | null;
   allFrames: TraceFrame[];
   currentIndex: number;
@@ -35,6 +38,8 @@ function formatVarValue(val: TraceValue): string {
 
 export const VisualizerPane: React.FC<VisualizerPaneProps> = ({
   problem,
+  language,
+  isRunning,
   frame,
   allFrames,
   currentIndex,
@@ -42,7 +47,9 @@ export const VisualizerPane: React.FC<VisualizerPaneProps> = ({
   downsampled,
   rawCount,
 }) => {
-  const Renderer = getRenderer(problem.type);
+  const Renderer = getRenderer(problem.type) ?? getRenderer('universal');
+  const langConfig = LANGUAGE_MAP[language];
+  const prevFrame = currentIndex > 0 ? allFrames[currentIndex - 1] : null;
 
   const varEntries = frame
     ? Object.entries(frame.vars).filter(([k]) => !['X', 'y', 'c1', 'c2', 'c3'].includes(k))
@@ -53,8 +60,13 @@ export const VisualizerPane: React.FC<VisualizerPaneProps> = ({
       {/* Header */}
       <div className="h-9 shrink-0 px-3.5 border-b border-white/[0.06] flex items-center justify-between bg-[var(--bg-elevated)]/40">
         <div className="flex items-center gap-2">
-          <Activity className="w-3.5 h-3.5 text-[#5EEAD4]" />
+          <Activity className={`w-3.5 h-3.5 text-[#5EEAD4] ${isRunning ? 'animate-pulse' : ''}`} />
           <span className="text-[11px] font-medium text-white/75">Execution Visualizer</span>
+          {isRunning && (
+            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#5EEAD4]/15 text-[#5EEAD4]">
+              LIVE
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-2">
           {downsampled && (
@@ -77,10 +89,13 @@ export const VisualizerPane: React.FC<VisualizerPaneProps> = ({
           {frame && Renderer ? (
             <Renderer frame={frame} allFrames={allFrames} currentIndex={currentIndex} />
           ) : (
-            <div className="text-center space-y-1.5 py-12">
-              <p className="text-xs text-white/50">Press Run (⌘Enter) to execute and record trace</p>
-              <p className="text-[11px] font-mono text-white/30">
-                Offline Pyodide + NumPy Worker
+            <div className="text-center space-y-1.5 py-12 px-4">
+              <p className="text-xs text-white/55">Press Run (⌘Enter) to execute and stream live trace</p>
+              <p className="text-[11px] font-mono text-white/35">
+                {langConfig.label} · {langConfig.badge}
+              </p>
+              <p className="text-[10.5px] font-mono text-white/25 max-w-md mx-auto">
+                {langConfig.emitHint}
               </p>
             </div>
           )}
@@ -98,20 +113,40 @@ export const VisualizerPane: React.FC<VisualizerPaneProps> = ({
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {varEntries.map(([name, value]) => {
                 const shape = frame.shapes?.[name];
+                const prevVal = prevFrame?.vars?.[name];
+                const changed =
+                  prevFrame !== null && JSON.stringify(prevVal) !== JSON.stringify(value);
+                const numericDelta =
+                  typeof value === 'number' && typeof prevVal === 'number'
+                    ? value - prevVal
+                    : null;
+
                 return (
                   <motion.div
                     key={name}
                     layout="position"
                     transition={{ duration: 0.12 }}
-                    className="px-2.5 py-2 rounded-lg border border-white/[0.07] bg-white/[0.025] hover:border-white/[0.14] transition-colors duration-120"
+                    className={`px-2.5 py-2 rounded-lg border transition-colors duration-120 ${
+                      changed
+                        ? 'border-[#5EEAD4]/40 bg-[#5EEAD4]/[0.06]'
+                        : 'border-white/[0.07] bg-white/[0.025] hover:border-white/[0.14]'
+                    }`}
                   >
                     <div className="flex items-center justify-between gap-1">
                       <span className="text-[11px] font-mono text-white/55 truncate">{name}</span>
-                      {shape && (
+                      {numericDelta !== null && Math.abs(numericDelta) > 1e-9 ? (
+                        <span
+                          className={`text-[9.5px] font-mono ${
+                            numericDelta > 0 ? 'text-emerald-400' : 'text-amber-300'
+                          }`}
+                        >
+                          {numericDelta > 0 ? `+${numericDelta.toFixed(3)}` : numericDelta.toFixed(3)}
+                        </span>
+                      ) : shape ? (
                         <span className="text-[9.5px] font-mono text-white/35">
                           ({shape.join('×')})
                         </span>
-                      )}
+                      ) : null}
                     </div>
                     <div className="mt-0.5 text-xs font-mono text-[#5EEAD4] truncate">
                       {formatVarValue(value)}

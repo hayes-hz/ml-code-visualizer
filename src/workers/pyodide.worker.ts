@@ -26,6 +26,7 @@ import numpy as np
 __TRACE_FRAMES__ = []
 __MAX_RAW_FRAMES__ = 2500
 __STEP_COUNTER__ = 0
+__ON_FRAME_CB__ = None
 __METRIC_KEYS__ = {"loss", "mse", "mae", "inertia", "cost", "error", "accuracy", "r2"}
 __IGNORED_VARS__ = {"np", "math", "json", "ast", "emit"}
 
@@ -101,6 +102,11 @@ def __capture_frame__(line, step_val, local_dict, explicit_kwargs=None):
     if shapes_out:
         frame["shapes"] = shapes_out
     __TRACE_FRAMES__.append(frame)
+    if __ON_FRAME_CB__ is not None:
+        try:
+            __ON_FRAME_CB__(json.dumps(frame))
+        except Exception:
+            pass
 
 def emit(line=0, step=None, **kwargs):
     __capture_frame__(line, step, {}, kwargs)
@@ -274,13 +280,34 @@ self.onmessage = async (event: MessageEvent) => {
   if (msg.type === 'run') {
     const start = performance.now();
     const stdoutLines: string[] = [];
+    let lastStreamAt = 0;
     try {
       const pyodide = await ensurePyodide();
       pyodide.setStdout({
-        batched: (text: string) => stdoutLines.push(text),
+        batched: (text: string) => {
+          stdoutLines.push(text);
+          self.postMessage({ type: 'stdout', runId: msg.runId, line: text });
+        },
       });
       pyodide.setStderr({
-        batched: (text: string) => stdoutLines.push(`[stderr] ${text}`),
+        batched: (text: string) => {
+          const line = `[stderr] ${text}`;
+          stdoutLines.push(line);
+          self.postMessage({ type: 'stdout', runId: msg.runId, line });
+        },
+      });
+
+      pyodide.globals.set('__ON_FRAME_CB__', (frameJson: string) => {
+        const now = performance.now();
+        if (lastStreamAt === 0 || now - lastStreamAt >= 32) {
+          lastStreamAt = now;
+          try {
+            const frame = JSON.parse(frameJson);
+            self.postMessage({ type: 'frame', runId: msg.runId, frame });
+          } catch {
+            // Ignore malformed streaming frame
+          }
+        }
       });
 
       pyodide.globals.set('__USER_CODE__', msg.code);

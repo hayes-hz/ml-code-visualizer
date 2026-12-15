@@ -2,11 +2,14 @@
 
 [![Frontend CI](https://github.com/hayes-hz/ml-code-visualizer/actions/workflows/ci.yml/badge.svg)](https://github.com/hayes-hz/ml-code-visualizer/actions/workflows/ci.yml)
 
-离线优先的桌面端机器学习算法可视化工具：左侧编写 Python（NumPy），右侧实时回放每一步执行状态，像刷 LeetCode 一样交互式理解梯度下降、线性回归、K-Means 等核心算法。
+离线优先的桌面端算法与代码执行实时可视化工具：支持 **Python (Pyodide + NumPy)**、**JavaScript / TypeScript (隔离 Worker)** 以及 **C / C++ / Rust / Go / Java / Ruby / PHP / Shell (Tauri 原生本地运行)** 全类型语言，右侧实时流式查看每一步运行状态、变量变化、数组/矩阵视图与指标曲线。
 
-- **零后端 / 零 Docker / 零账号体系**：首次运行需联网获取 Pyodide 与 NumPy，资源写入本地缓存后可离线复用
+- **全类型语言通用**：
+  - **Python / JavaScript / TypeScript**：内置隔离 Web Worker，自动循环插桩 + 实时流式帧推送 + 3 秒超时掐断
+  - **C / C++ / Rust / Go / Java / Ruby / PHP / Shell**：Tauri 2 原生进程实时流式采集 stdout（自动解析 `__MLV_TRACE__:{json}`、JSON 行或通用 `key=value` / `key: value` 日志），无需修改业务代码即可实时可视化
+- **通用可视化舞台 (`UniversalRenderer`)**：自动渲染一维数组柱状图、二维矩阵/散点图、多变量实时轨迹曲线与变量差值高亮（`+Δ` / `-Δ`）
+- **零后端 / 零 Docker / 零账号体系**：首次运行 Python 需联网获取 Pyodide 与 NumPy，资源写入本地缓存后可离线复用
 - **原生桌面质感**：Tauri 2 无边框标题栏、原生菜单、快捷键与系统下载目录导出
-- **安全隔离执行**：Pyodide + NumPy 运行在独立 Web Worker，死循环 3 秒硬掐断
 
 ## 界面预览
 
