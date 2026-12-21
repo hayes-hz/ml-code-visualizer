@@ -1,5 +1,7 @@
 # ML Code Visualizer
 
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](https://github.com/the-shop/mitnc/blob/main/LICENSE)
+
 [![Frontend CI](https://github.com/hayes-hz/ml-code-visualizer/actions/workflows/ci.yml/badge.svg)](https://github.com/hayes-hz/ml-code-visualizer/actions/workflows/ci.yml)
 
 离线优先的桌面端机器学习算法可视化工具：左侧编写 Python（NumPy），右侧实时回放每一步执行状态，像刷 LeetCode 一样交互式理解梯度下降、线性回归、K-Means 等核心算法。
